@@ -192,3 +192,173 @@ print("Start:", df["Date"].min())
 print("End:", df["Date"].max())
 
 print(df.tail(8))
+
+
+
+# =====================================
+# 8. Декомпозиция годовой инфляции
+# =====================================
+
+decomp_series = {
+    "CUUR0000SACL1E": "Core goods",
+    "CUUR0000SASLE": "Core services",
+    "CUUR0000SAH1": "Shelter",
+    "CUUR0000SAF1": "Food",
+    "CUUR0000SA0E": "Energy",
+    "CUUR0000SA0": "CPI"
+}
+
+contribution_records = []
+cpi_records = []
+
+# Загружаем историю с 2011 года,
+# чтобы рассчитать CPI YoY за 2012 год
+for start in range(2011, END_YEAR + 1, 20):
+
+    payload = {
+        "seriesid": list(decomp_series.keys()),
+        "startyear": str(start),
+        "endyear": str(min(start + 19, END_YEAR)),
+        "registrationkey": API_KEY,
+        "aspects": True
+    }
+
+    response = requests.post(
+        API_URL,
+        json=payload,
+        timeout=120
+    )
+
+    response.raise_for_status()
+    data = response.json()
+
+    if data.get("status") != "REQUEST_SUCCEEDED":
+        raise RuntimeError("BLS API request failed")
+
+    results = data["Results"]
+
+    if isinstance(results, dict):
+        results = [results]
+
+    for result in results:
+
+        for series in result["series"]:
+
+            series_id = series["seriesID"]
+            component = decomp_series[series_id]
+
+            for obs in series["data"]:
+
+                period = obs["period"]
+
+                if period not in [
+                    f"M{i:02d}" for i in range(1, 13)
+                ]:
+                    continue
+
+                date = (
+                    obs["year"] + "-"
+                    + period[1:] + "-01"
+                )
+
+                # Общий индекс CPI
+                if component == "CPI":
+
+                    cpi_records.append({
+                        "Date": date,
+                        "CPI_index": obs["value"]
+                    })
+
+                    continue
+
+                # Официальные вклады в инфляцию
+                for aspect in obs.get("aspects", []):
+
+                    name = aspect.get(
+                        "name", ""
+                    ).strip().lower()
+
+                    if name in (
+                        "12 month effect on all items",
+                        "12-month effect on all items",
+                        "wc"
+                    ):
+
+                        contribution_records.append({
+                            "Date": date,
+                            "Component": component,
+                            "Contribution": aspect["value"]
+                        })
+
+# Обработка вкладов
+decomp = pd.DataFrame(contribution_records)
+
+if decomp.empty:
+    raise ValueError("No CPI contributions received")
+
+decomp["Date"] = pd.to_datetime(decomp["Date"])
+
+decomp["Contribution"] = pd.to_numeric(
+    decomp["Contribution"], errors="coerce"
+)
+
+decomp = decomp.pivot(
+    index="Date",
+    columns="Component",
+    values="Contribution"
+).sort_index().asfreq("MS")
+
+# Услуги без жилищных расходов
+decomp["Core services (excluding shelter)"] = (
+    decomp["Core services"] - decomp["Shelter"]
+)
+
+order = [
+    "Core goods",
+    "Core services (excluding shelter)",
+    "Shelter",
+    "Food",
+    "Energy"
+]
+
+decomp = decomp[order]
+
+# Расчет фактической годовой инфляции
+cpi = pd.DataFrame(cpi_records)
+
+cpi["Date"] = pd.to_datetime(cpi["Date"])
+
+cpi["CPI_index"] = pd.to_numeric(
+    cpi["CPI_index"], errors="coerce"
+)
+
+cpi = cpi.set_index("Date").sort_index().asfreq("MS")
+
+cpi["CPI"] = (
+    cpi["CPI_index"].pct_change(
+        periods=12, fill_method=None
+    ) * 100
+)
+
+# Объединение данных
+decomp = decomp.join(cpi[["CPI"]])
+
+decomp["Sum_contributions"] = decomp[order].sum(
+    axis=1, min_count=5
+)
+
+decomp = decomp.loc["2012-03-01":]
+
+# Проверка полноты
+if decomp[order].dropna().empty:
+    raise ValueError("No complete contribution data")
+
+# Сохранение
+decomp.to_csv(
+    BASE_DIR / "cpi_decomposition.csv",
+    date_format="%Y-%m-%d"
+)
+
+print("CPI decomposition saved")
+print(decomp.tail())
+
