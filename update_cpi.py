@@ -1,17 +1,31 @@
 
+import os
 import requests
 import pandas as pd
 
-from io import BytesIO
+from datetime import datetime
 from pathlib import Path
 
-# Источник данных BLS
-URL = "https://download.bls.gov/pub/time.series/cu/cu.aspect"
+# =====================================
+# 1. Настройки API
+# =====================================
 
-# Директория репозитория
+API_URL = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+
+API_KEY = os.environ.get("BLS_API_KEY")
+
+if not API_KEY:
+    raise ValueError("BLS_API_KEY is missing")
+
 BASE_DIR = Path(__file__).resolve().parent
 
-# Восемь основных компонентов CPI
+START_YEAR = 2012
+END_YEAR = datetime.now().year
+
+# =====================================
+# 2. Компоненты CPI
+# =====================================
+
 components = {
     "CUUR0000SAF": "Food and Beverages",
     "CUUR0000SAH": "Housing",
@@ -23,60 +37,111 @@ components = {
     "CUUR0000SAG": "Other Goods and Services"
 }
 
-# Загрузка данных
-print("Downloading BLS data...")
+# =====================================
+# 3. Запрос к BLS API
+# =====================================
 
-response = requests.get(
-    URL,
-    headers={"User-Agent": "Mozilla/5.0"},
-    timeout=180
-)
+records = []
+aspect_names = set()
 
-response.raise_for_status()
+for start in range(START_YEAR, END_YEAR + 1, 20):
 
-# Чтение данных
-raw = pd.read_csv(
-    BytesIO(response.content),
-    sep="\t",
-    dtype=str,
-    low_memory=False
-)
+    payload = {
+        "seriesid": list(components.keys()),
+        "startyear": str(start),
+        "endyear": str(min(start + 19, END_YEAR)),
+        "registrationkey": API_KEY,
+        "aspects": True
+    }
 
-raw.columns = raw.columns.str.strip()
+    print("Requesting BLS API...")
 
-for col in raw.columns:
-    raw[col] = raw[col].str.strip()
-
-# Отбор ежемесячных весов
-df = raw[
-    raw["series_id"].isin(components)
-    & raw["aspect_type"].eq("I")
-    & raw["period"].str.fullmatch(
-        r"M(0[1-9]|1[0-2])", na=False
+    response = requests.post(
+        API_URL,
+        json=payload,
+        timeout=120
     )
-].copy()
 
-df["Component"] = df["series_id"].map(components)
+    response.raise_for_status()
+
+    data = response.json()
+
+    print("API status:", data.get("status"))
+
+    if data.get("status") != "REQUEST_SUCCEEDED":
+        raise RuntimeError("BLS API request failed")
+
+    # =====================================
+    # 4. Извлечение ежемесячных весов
+    # =====================================
+
+    results = data["Results"]
+
+    if isinstance(results, dict):
+        results = [results]
+
+    for result in results:
+
+        for series in result["series"]:
+
+            series_id = series["seriesID"]
+
+            for observation in series["data"]:
+
+                period = observation["period"]
+
+                if period not in [
+                    f"M{i:02d}" for i in range(1, 13)
+                ]:
+                    continue
+
+                for aspect in observation.get("aspects", []):
+
+                    name = aspect.get("name", "").strip()
+
+                    aspect_names.add(name)
+
+                    if name.lower() not in (
+                        "relative importance", "i"
+                    ):
+                        continue
+
+                    records.append({
+                        "Date": (
+                            observation["year"]
+                            + "-"
+                            + period[1:]
+                            + "-01"
+                        ),
+                        "Component": components[series_id],
+                        "Weight": aspect["value"]
+                    })
+
+print("Available aspects:", sorted(aspect_names))
+
+# =====================================
+# 5. Формирование датасета
+# =====================================
+
+df = pd.DataFrame(records)
+
+if df.empty:
+    raise ValueError("No CPI weights received")
 
 df["Weight"] = pd.to_numeric(
-    df["value"], errors="coerce"
+    df["Weight"],
+    errors="coerce"
 )
 
-df["Date"] = pd.to_datetime(
-    df["year"] + "-" + df["period"].str[1:],
-    format="%Y-%m"
-)
+df["Date"] = pd.to_datetime(df["Date"])
 
-# Формирование итогового датасета
-df = df[
-    ["Date", "Component", "Weight"]
-].sort_values(
+df = df.sort_values(
     ["Date", "Component"]
 ).reset_index(drop=True)
 
-# Проверка данных
-if df.empty:
-    raise ValueError("Dataset is empty")
+# =====================================
+# 6. Проверка данных
+# =====================================
 
 if df["Component"].nunique() != 8:
     raise ValueError("Missing CPI components")
@@ -84,8 +149,10 @@ if df["Component"].nunique() != 8:
 if df.duplicated(["Date", "Component"]).any():
     raise ValueError("Duplicate observations")
 
-# Проверка суммы весов
-totals = df.groupby("Date")["Weight"].sum(min_count=8)
+totals = df.groupby("Date")["Weight"].sum(
+    min_count=8
+)
+
 complete = totals.dropna()
 
 if complete.empty:
@@ -94,9 +161,27 @@ if complete.empty:
 if not complete.sub(100).abs().le(0.05).all():
     raise ValueError("Invalid sum of CPI weights")
 
-# Сохранение CSV
+print("Incomplete months:", totals.isna().sum())
+
+# Защита ранее сохраненных данных
+output = BASE_DIR / "cpi_weights.csv"
+
+if output.exists():
+
+    old = pd.read_csv(output, parse_dates=["Date"])
+
+    old_keys = set(zip(old["Date"], old["Component"]))
+    new_keys = set(zip(df["Date"], df["Component"]))
+
+    if not old_keys.issubset(new_keys):
+        raise ValueError("Historical observations lost")
+
+# =====================================
+# 7. Сохранение данных
+# =====================================
+
 df.to_csv(
-    BASE_DIR / "cpi_weights.csv",
+    output,
     index=False,
     date_format="%Y-%m-%d"
 )
@@ -105,3 +190,5 @@ print("Update completed")
 print("Rows:", len(df))
 print("Start:", df["Date"].min())
 print("End:", df["Date"].max())
+
+print(df.tail(8))
