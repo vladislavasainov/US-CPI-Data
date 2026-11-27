@@ -1,21 +1,47 @@
+
 # US CPI Data
 
-Автоматизированная выгрузка ежемесячных весов
-основных компонентов индекса потребительских цен США (CPI-U).
+Автоматизированная выгрузка ежемесячных данных
+по индексу потребительских цен США (CPI-U).
 
-## Источник данных
+Репозиторий содержит исторические веса компонентов
+ИПЦ и их вклады в годовую инфляцию.
+
+## 1. Источник данных
 
 U.S. Bureau of Labor Statistics (BLS).
 
 - Источник: https://www.bls.gov/cpi/
 - API: https://api.bls.gov/publicAPI/v2/timeseries/data/
-- Показатель: Relative Importance (I)
+- Индекс: CPI-U, U.S. City Average
+- Сезонная корректировка: NSA
 - Частота: ежемесячная
-- Единица измерения: %
 - Начало истории: март 2012 года
-- Конечная дата: последнее доступное наблюдение
+- Конец истории: последнее доступное наблюдение
 
-## Компоненты CPI
+## 2. Структура репозитория
+
+| Файл | Описание |
+|---|---|
+| update_cpi.py | Скрипт загрузки и обработки данных |
+| cpi_weights.csv | Ежемесячные веса компонентов CPI |
+| cpi_decomposition.csv | Декомпозиция годовой инфляции |
+| .github/workflows/update.yml | Автоматическое обновление |
+| README.md | Инструкция по использованию |
+
+## 3. Описание датасетов
+
+### 3.1. cpi_weights.csv
+
+Ежемесячные веса восьми основных компонентов CPI.
+
+| Переменная | Описание |
+|---|---|
+| Date | Дата наблюдения |
+| Component | Компонент CPI |
+| Weight | Вес компонента, % |
+
+Компоненты:
 
 - Food and Beverages
 - Housing
@@ -26,69 +52,144 @@ U.S. Bureau of Labor Statistics (BLS).
 - Education and Communication
 - Other Goods and Services
 
-## Структура репозитория
+Источник: BLS Relative Importance (aspect I).
 
-- update_cpi.py — скрипт загрузки и обработки данных.
-- cpi_weights.csv — итоговый датасет.
-- .github/workflows/update.yml — автоматическое обновление.
-- README.md — инструкция по использованию.
+### 3.2. cpi_decomposition.csv
 
-## Структура датасета
+Декомпозиция годовой инфляции США
+по пяти непересекающимся группам.
 
-| Переменная | Описание |
-|---|---|
-| Date | Дата наблюдения |
-| Component | Компонент CPI |
-| Weight | Вес компонента, % |
+| Переменная | Описание | Ед. изм. |
+|---|---|---|
+| Date | Дата наблюдения | Дата |
+| Core goods | Товары без продовольствия и энергии | п.п. |
+| Core services (excluding shelter) | Услуги без жилья и энергетических услуг | п.п. |
+| Shelter | Жилищные расходы | п.п. |
+| Food | Продовольствие | п.п. |
+| Energy | Энергия | п.п. |
+| CPI | Фактическая годовая инфляция | % |
+| Sum_contributions | Сумма вкладов компонентов | п.п. |
 
-## Обновление данных
+Источник: BLS 12-month effect on all items (aspect WC).
 
-GitHub Actions настроен на ежедневный запуск
-в 6:00 UTC (9:00 МСК).
+Вклад услуг без жилья рассчитывается как разность
+вкладов Core services и Shelter.
 
-При изменении исходных данных CSV-файл обновляется.
+Фактический CPI YoY рассчитывается на основе
+общего индекса потребительских цен за 12 месяцев.
 
-Для ручного запуска:
-
-Actions → Update US CPI Data → Run workflow.
-
-## Загрузка данных через Python
+## 4. Загрузка данных через Python
 
 ```python
 import pandas as pd
 
-url = (
+BASE_URL = (
     "https://raw.githubusercontent.com/"
     "vladislavasainov/US-CPI-Data/main/"
-    "cpi_weights.csv"
 )
 
-df = pd.read_csv(url, parse_dates=["Date"])
+weights = pd.read_csv(
+    BASE_URL + "cpi_weights.csv",
+    parse_dates=["Date"]
+)
 
-display(df)
+decomposition = pd.read_csv(
+    BASE_URL + "cpi_decomposition.csv",
+    parse_dates=["Date"]
+)
+
+display(weights.tail())
+display(decomposition.tail())
 ```
 
-## Выгрузка в Excel
+Для загрузки готовых данных API-ключ BLS
+не требуется.
+
+## 5. Выгрузка данных в Excel
 
 ```python
-df.to_excel("US_CPI_weights.xlsx", index=False)
+with pd.ExcelWriter(
+    "US_CPI_Data.xlsx",
+    engine="openpyxl"
+) as writer:
+
+    weights.to_excel(
+        writer,
+        sheet_name="Weights",
+        index=False
+    )
+
+    decomposition.to_excel(
+        writer,
+        sheet_name="Decomposition",
+        index=False
+    )
 ```
 
-## Проверка актуальности данных
+## 6. Проверка актуальности данных
 
 ```python
-print("Последнее наблюдение:", df["Date"].max())
+print(
+    "Latest weights:",
+    weights["Date"].max()
+)
+
+print(
+    "Latest decomposition:",
+    decomposition["Date"].max()
+)
 ```
 
-## Контроль качества
+## 7. Автоматическое обновление
+
+Данные обновляются через GitHub Actions.
+
+- Периодичность: ежедневно
+- Время запуска: 06:00 UTC / 09:00 МСК
+- Среда выполнения: GitHub-hosted runner
+- Язык: Python 3.12
+- Библиотеки: pandas, requests
+
+При изменении данных автоматически создается
+новый commit с обновленными CSV-файлами.
+
+Работа системы не зависит от состояния
+локального компьютера или VPN.
+
+Для ручного обновления:
+
+Actions → Update US CPI Data → Run workflow.
+
+Статус выполнения и ошибки доступны
+во вкладке Actions.
+
+## 8. Контроль качества данных
 
 - Проверка наличия восьми компонентов CPI.
-- Проверка отсутствия дубликатов.
-- Проверка суммы весов.
-- Контроль сохранения исторических наблюдений.
+- Проверка отсутствия дубликатов весов.
+- Проверка суммы весов компонентов.
+- Контроль сохранения исторических весов.
+- Проверка наличия данных по вкладам.
 
-Пропущенные значения не заменяются нулями.
+Пропущенные наблюдения не заменяются нулями.
 
-## Методология
+Сумма вкладов может отличаться от фактической
+годовой инфляции вследствие особенностей
+методологии расчета и округления.
 
-https://www.bls.gov/cpi/factsheets/using-cpi-metadata-aspect-files.htm
+При ошибке выполнения скрипта ранее опубликованные
+CSV-файлы остаются доступными.
+
+## 9. Методология и документация
+
+- BLS CPI:
+  https://www.bls.gov/cpi/
+
+- CPI Metadata Aspect Files:
+  https://www.bls.gov/cpi/factsheets/using-cpi-metadata-aspect-files.htm
+
+- BLS Relative Importance:
+  https://www.bls.gov/cpi/tables/relative-importance/
+
+- BLS API:
+  https://www.bls.gov/developers/
