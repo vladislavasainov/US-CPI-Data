@@ -27,6 +27,8 @@ jobs:
         run: pip install pandas requests
 
       - name: Download and process CPI data
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
         run: python update_cpi.py
 
       - name: Save updated data
