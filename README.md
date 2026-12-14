@@ -1,11 +1,16 @@
 
 # US CPI Data
 
-Автоматизированная выгрузка ежемесячных данных
-по индексу потребительских цен США (CPI-U).
+Автоматизированная выгрузка и обработка ежемесячных
+данных по индексу потребительских цен США (CPI-U).
 
-Репозиторий содержит исторические веса компонентов
-ИПЦ и их вклады в годовую инфляцию.
+Репозиторий предназначен для макроэкономического
+анализа инфляции США и содержит:
+
+- исторические веса компонентов CPI;
+- декомпозицию годовой инфляции (YoY);
+- декомпозицию месячной инфляции (MoM);
+- автоматическое обновление данных.
 
 ## 1. Источник данных
 
@@ -14,9 +19,8 @@ U.S. Bureau of Labor Statistics (BLS).
 - Источник: https://www.bls.gov/cpi/
 - API: https://api.bls.gov/publicAPI/v2/timeseries/data/
 - Индекс: CPI-U, U.S. City Average
-- Сезонная корректировка: NSA
-- Частота: ежемесячная
-- Начало истории: март 2012 года
+- Частота наблюдений: ежемесячная
+- Начало истории весов и YoY: март 2012 года
 - Конец истории: последнее доступное наблюдение
 
 ## 2. Структура репозитория
@@ -25,20 +29,24 @@ U.S. Bureau of Labor Statistics (BLS).
 |---|---|
 | update_cpi.py | Скрипт загрузки и обработки данных |
 | cpi_weights.csv | Ежемесячные веса компонентов CPI |
-| cpi_decomposition.csv | Декомпозиция годовой инфляции |
+| cpi_decomposition.csv | Декомпозиция годовой инфляции (YoY) |
+| cpi_decomposition_mom.csv | Декомпозиция месячной инфляции (MoM) |
 | .github/workflows/update.yml | Автоматическое обновление |
-| README.md | Инструкция по использованию |
+| README.md | Документация проекта |
 
 ## 3. Описание датасетов
 
-### 3.1. cpi_weights.csv
+### 3.1. CPI Weights
 
-Ежемесячные веса восьми основных компонентов CPI.
+Файл: `cpi_weights.csv`
+
+Ежемесячные веса восьми основных категорий
+потребительских расходов.
 
 | Переменная | Описание |
 |---|---|
 | Date | Дата наблюдения |
-| Component | Компонент CPI |
+| Component | Категория CPI |
 | Weight | Вес компонента, % |
 
 Компоненты:
@@ -54,58 +62,130 @@ U.S. Bureau of Labor Statistics (BLS).
 
 Источник: BLS Relative Importance (aspect I).
 
-### 3.2. cpi_decomposition.csv
+Веса отражают структуру потребительской корзины.
+Сумма весов восьми категорий составляет около 100%.
 
-Декомпозиция годовой инфляции США
-по пяти непересекающимся группам.
+### 3.2. CPI Decomposition YoY
+
+Файл: `cpi_decomposition.csv`
+
+Декомпозиция годовой инфляции США по пяти
+группам товаров и услуг.
+
+- Период изменения цен: 12 месяцев
+- Сезонная корректировка: NSA
+- Источник вкладов: BLS 12-month effect on all items (WC)
+- Общий индекс CPI: CUUR0000SA0
+
+Формула общей годовой инфляции:
+
+CPI YoY = (CPI[t] / CPI[t-12] - 1) × 100
+
+### 3.3. CPI Decomposition MoM
+
+Файл: `cpi_decomposition_mom.csv`
+
+Декомпозиция месячной инфляции США по пяти
+группам товаров и услуг.
+
+- Период изменения цен: 1 месяц
+- Сезонная корректировка: SA
+- Источник вкладов: BLS 1-month effect on all items (W1)
+- Общий индекс CPI: CUSR0000SA0
+
+Формула общей месячной инфляции:
+
+CPI MoM = (CPI[t] / CPI[t-1] - 1) × 100
+
+### 3.4. Структура файлов декомпозиции
 
 | Переменная | Описание | Ед. изм. |
 |---|---|---|
 | Date | Дата наблюдения | Дата |
-| Core goods | Товары без продовольствия и энергии | п.п. |
-| Core services (excluding shelter) | Услуги без жилья и энергетических услуг | п.п. |
-| Shelter | Жилищные расходы | п.п. |
-| Food | Продовольствие | п.п. |
-| Energy | Энергия | п.п. |
-| CPI | Фактическая годовая инфляция | % |
+| Core goods | Вклад товаров без продовольствия и энергии | п.п. |
+| Core services (excluding shelter) | Вклад услуг без жилья и энергетических услуг | п.п. |
+| Shelter | Вклад жилищных расходов | п.п. |
+| Food | Вклад продовольствия | п.п. |
+| Energy | Вклад энергии | п.п. |
+| CPI | Общая инфляция YoY или MoM | % |
 | Sum_contributions | Сумма вкладов компонентов | п.п. |
-
-Источник: BLS 12-month effect on all items (aspect WC).
 
 Вклад услуг без жилья рассчитывается как разность
 вкладов Core services и Shelter.
 
-Фактический CPI YoY рассчитывается на основе
-общего индекса потребительских цен за 12 месяцев.
+## 4. Сравнение датасетов
 
-## 4. Загрузка данных через Python
+| Характеристика | Weights | YoY | MoM |
+|---|---|---|---|
+| Источник | BLS | BLS | BLS |
+| Частота | Месячная | Месячная | Месячная |
+| Период изменения цен | — | 12 месяцев | 1 месяц |
+| Сезонная корректировка | NSA | NSA | SA |
+| Количество компонентов | 8 | 5 | 5 |
+| Единицы измерения | % | п.п. | п.п. |
+| BLS Aspect | I | WC | W1 |
+
+NSA — Not Seasonally Adjusted.
+
+SA — Seasonally Adjusted.
+
+## 5. Загрузка данных через Python
+
+Для загрузки готовых CSV-файлов API-ключ
+BLS не требуется.
 
 ```python
 import pandas as pd
 
-BASE_URL = (
+base_url = (
     "https://raw.githubusercontent.com/"
     "vladislavasainov/US-CPI-Data/main/"
 )
 
 weights = pd.read_csv(
-    BASE_URL + "cpi_weights.csv",
+    base_url + "cpi_weights.csv",
     parse_dates=["Date"]
 )
 
-decomposition = pd.read_csv(
-    BASE_URL + "cpi_decomposition.csv",
+decomposition_yoy = pd.read_csv(
+    base_url + "cpi_decomposition.csv",
     parse_dates=["Date"]
 )
 
-display(weights.tail())
-display(decomposition.tail())
+decomposition_mom = pd.read_csv(
+    base_url + "cpi_decomposition_mom.csv",
+    parse_dates=["Date"]
+)
 ```
 
-Для загрузки готовых данных API-ключ BLS
-не требуется.
+## 6. Подготовка данных для анализа
 
-## 5. Выгрузка данных в Excel
+```python
+# Веса компонентов
+weights = weights.pivot(
+    index="Date",
+    columns="Component",
+    values="Weight"
+).sort_index().asfreq("MS")
+
+# Годовая декомпозиция
+decomposition_yoy = (
+    decomposition_yoy
+    .set_index("Date")
+    .sort_index()
+    .asfreq("MS")
+)
+
+# Месячная декомпозиция
+decomposition_mom = (
+    decomposition_mom
+    .set_index("Date")
+    .sort_index()
+    .asfreq("MS")
+)
+```
+
+## 7. Экспорт данных в Excel
 
 ```python
 with pd.ExcelWriter(
@@ -115,74 +195,90 @@ with pd.ExcelWriter(
 
     weights.to_excel(
         writer,
-        sheet_name="Weights",
-        index=False
+        sheet_name="Weights"
     )
 
-    decomposition.to_excel(
+    decomposition_yoy.to_excel(
         writer,
-        sheet_name="Decomposition",
-        index=False
+        sheet_name="Decomposition YoY"
+    )
+
+    decomposition_mom.to_excel(
+        writer,
+        sheet_name="Decomposition MoM"
     )
 ```
 
-## 6. Проверка актуальности данных
+## 8. Проверка актуальности данных
 
 ```python
 print(
     "Latest weights:",
-    weights["Date"].max()
+    weights.dropna().index.max()
 )
 
 print(
-    "Latest decomposition:",
-    decomposition["Date"].max()
+    "Latest YoY:",
+    decomposition_yoy.dropna().index.max()
+)
+
+print(
+    "Latest MoM:",
+    decomposition_mom.dropna().index.max()
 )
 ```
 
-## 7. Автоматическое обновление
+## 9. Автоматическое обновление
 
 Данные обновляются через GitHub Actions.
 
 - Периодичность: ежедневно
-- Время запуска: 06:00 UTC / 09:00 МСК
+- Плановое время запуска: 06:00 UTC / 09:00 МСК
 - Среда выполнения: GitHub-hosted runner
 - Язык: Python 3.12
 - Библиотеки: pandas, requests
+- API-ключ: GitHub Secret BLS_API_KEY
 
 При изменении данных автоматически создается
 новый commit с обновленными CSV-файлами.
 
-Работа системы не зависит от состояния
-локального компьютера или VPN.
+Работа системы не зависит от состояния локального
+компьютера, Jupyter Notebook или подключения к VPN.
 
 Для ручного обновления:
 
 Actions → Update US CPI Data → Run workflow.
 
-Статус выполнения и ошибки доступны
-во вкладке Actions.
+## 10. Контроль качества данных
 
-## 8. Контроль качества данных
-
-- Проверка наличия восьми компонентов CPI.
+- Проверка успешности запросов BLS API.
+- Проверка наличия компонентов CPI.
 - Проверка отсутствия дубликатов весов.
-- Проверка суммы весов компонентов.
+- Проверка суммы весов.
 - Контроль сохранения исторических весов.
 - Проверка наличия данных по вкладам.
+- Расчет суммы вкладов компонентов.
 
 Пропущенные наблюдения не заменяются нулями.
 
 Сумма вкладов может отличаться от фактической
-годовой инфляции вследствие особенностей
-методологии расчета и округления.
+инфляции вследствие особенностей методологии,
+сезонной корректировки и округления.
 
-При ошибке выполнения скрипта ранее опубликованные
-CSV-файлы остаются доступными.
+## 11. Применение данных
 
-## 9. Методология и документация
+- Анализ структуры потребительской корзины США.
+- Декомпозиция месячной и годовой инфляции.
+- Выявление основных драйверов инфляции.
+- Анализ динамики базовой инфляции.
+- Мониторинг денежно-кредитной политики ФРС.
+- Эконометрическое моделирование.
+- Прогнозирование макроэкономических показателей.
+- Построение аналитических графиков и дашбордов.
 
-- BLS CPI:
+## 12. Методология и документация
+
+- BLS Consumer Price Index:
   https://www.bls.gov/cpi/
 
 - CPI Metadata Aspect Files:
@@ -191,5 +287,8 @@ CSV-файлы остаются доступными.
 - BLS Relative Importance:
   https://www.bls.gov/cpi/tables/relative-importance/
 
-- BLS API:
+- BLS Public Data API:
   https://www.bls.gov/developers/
+
+- BLS Raw Data:
+  https://download.bls.gov/pub/time.series/cu/
