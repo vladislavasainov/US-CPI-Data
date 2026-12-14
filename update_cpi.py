@@ -362,3 +362,197 @@ decomp.to_csv(
 print("CPI decomposition saved")
 print(decomp.tail())
 
+
+# =====================================
+# 9. Декомпозиция месячной инфляции (MoM)
+# =====================================
+
+mom_series = {
+    "CUSR0000SACL1E": "Core goods",
+    "CUSR0000SASLE": "Core services",
+    "CUSR0000SAH1": "Shelter",
+    "CUSR0000SAF1": "Food",
+    "CUSR0000SA0E": "Energy",
+    "CUSR0000SA0": "CPI"
+}
+
+mom_records = []
+cpi_mom_records = []
+
+# Запрос данных BLS
+for start in range(2011, END_YEAR + 1, 20):
+
+    payload = {
+        "seriesid": list(mom_series.keys()),
+        "startyear": str(start),
+        "endyear": str(min(start + 19, END_YEAR)),
+        "registrationkey": API_KEY,
+        "aspects": True
+    }
+
+    response = requests.post(
+        API_URL,
+        json=payload,
+        timeout=120
+    )
+
+    response.raise_for_status()
+    data = response.json()
+
+    if data.get("status") != "REQUEST_SUCCEEDED":
+        raise RuntimeError("BLS API MoM request failed")
+
+    results = data["Results"]
+
+    if isinstance(results, dict):
+        results = [results]
+
+    for result in results:
+
+        for series in result["series"]:
+
+            series_id = series["seriesID"]
+            component = mom_series[series_id]
+
+            for obs in series["data"]:
+
+                period = obs["period"]
+
+                if period not in [
+                    f"M{i:02d}" for i in range(1, 13)
+                ]:
+                    continue
+
+                date = (
+                    obs["year"] + "-"
+                    + period[1:] + "-01"
+                )
+
+                # Общий сезонно скорректированный CPI
+                if component == "CPI":
+
+                    cpi_mom_records.append({
+                        "Date": date,
+                        "CPI_index": obs["value"]
+                    })
+
+                    continue
+
+                # Официальные месячные вклады BLS
+                for aspect in obs.get("aspects", []):
+
+                    name = aspect.get(
+                        "name", ""
+                    ).strip().lower()
+
+                    if name in (
+                        "1 month effect on all items",
+                        "1-month effect on all items",
+                        "w1"
+                    ):
+
+                        mom_records.append({
+                            "Date": date,
+                            "Component": component,
+                            "Contribution": aspect["value"]
+                        })
+
+# =====================================
+# 10. Обработка месячных вкладов
+# =====================================
+
+decomp_mom = pd.DataFrame(mom_records)
+
+if decomp_mom.empty:
+    raise ValueError("No CPI MoM contributions received")
+
+decomp_mom["Date"] = pd.to_datetime(
+    decomp_mom["Date"]
+)
+
+decomp_mom["Contribution"] = pd.to_numeric(
+    decomp_mom["Contribution"],
+    errors="coerce"
+)
+
+decomp_mom = decomp_mom.pivot(
+    index="Date",
+    columns="Component",
+    values="Contribution"
+).sort_index().asfreq("MS")
+
+# Услуги без учета жилья
+decomp_mom["Core services (excluding shelter)"] = (
+    decomp_mom["Core services"]
+    - decomp_mom["Shelter"]
+)
+
+order = [
+    "Core goods",
+    "Core services (excluding shelter)",
+    "Shelter",
+    "Food",
+    "Energy"
+]
+
+decomp_mom = decomp_mom[order]
+
+# =====================================
+# 11. Расчет общей месячной инфляции
+# =====================================
+
+cpi_mom = pd.DataFrame(cpi_mom_records)
+
+cpi_mom["Date"] = pd.to_datetime(cpi_mom["Date"])
+
+cpi_mom["CPI_index"] = pd.to_numeric(
+    cpi_mom["CPI_index"],
+    errors="coerce"
+)
+
+cpi_mom = (
+    cpi_mom.set_index("Date")
+    .sort_index()
+    .asfreq("MS")
+)
+
+cpi_mom["CPI"] = (
+    cpi_mom["CPI_index"].pct_change(
+        periods=1,
+        fill_method=None
+    ) * 100
+)
+
+# Объединение данных
+decomp_mom = decomp_mom.join(cpi_mom[["CPI"]])
+
+decomp_mom["Sum_contributions"] = (
+    decomp_mom[order].sum(axis=1, min_count=5)
+)
+
+decomp_mom = decomp_mom.loc["2012-03-01":]
+
+# Проверка полноты
+if decomp_mom[order + ["CPI"]].dropna().empty:
+    raise ValueError("No complete MoM contribution data")
+
+# Проверка расхождения
+residual = (
+    decomp_mom["CPI"]
+    - decomp_mom["Sum_contributions"]
+)
+
+print("MoM residual:")
+print(residual.describe())
+
+# =====================================
+# 12. Сохранение месячной декомпозиции
+# =====================================
+
+decomp_mom.to_csv(
+    BASE_DIR / "cpi_decomposition_mom.csv",
+    date_format="%Y-%m-%d"
+)
+
+print("CPI MoM decomposition saved")
+print(decomp_mom.tail())
